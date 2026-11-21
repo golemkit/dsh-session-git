@@ -48,6 +48,7 @@ export function apply(ctx, rawConfig) {
 
   const lineage = new LineageIndex(ctx)
   const env = { ctx, lineage, config }
+  ctx.effect(() => () => lineage.stop(), 'session-git: lineage hydration')
   ctx.on('session/created', (session) => {
     lineage.add(session.header)
   }, { global: true })

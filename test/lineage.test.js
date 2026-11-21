@@ -97,3 +97,42 @@ test('new sessions are indexed without waiting for the next listing', async () =
   assert.equal(lineage.isBranch('session-cccc6666'), true)
   assert.equal(lineage.treeOf('session-root0001').entries.find((entry) => entry.node.id === 'session-cccc6666').number, 5)
 })
+
+// DSH 0.2.2 起 fork 只复制继承前缀、不写 parentSession；父会话要从 seed 来源认出来。
+const SEED_HEADERS = [
+  header('session-root0001', { createdAt: 100 }),
+  header('session-seed00001', { createdAt: 200, isSeeded: true }),
+  header('session-sub000001', { createdAt: 150, isSeeded: true, parentSession: 'session-root0001' })
+]
+
+test('a seed fork without a parent header is linked through its projection view', async () => {
+  const live = { 'session-seed00001': { id: 'session-seed00001', header: SEED_HEADERS[1], inheritedEventCount: 12 } }
+  const snapshots = { 'session-seed00001': { values: { sessionGit: { parent: 'session-root0001', cut: 12, born: 200 } } } }
+  const lineage = await new LineageIndex(fakeHost({ headers: SEED_HEADERS, live, snapshots })).ensure()
+  assert.equal(lineage.get('session-seed00001').parent, 'session-root0001')
+  assert.equal(lineage.get('session-seed00001').inferred, true)
+  assert.equal(lineage.treeOf('session-seed00001').root.id, 'session-root0001')
+  assert.deepEqual(lineage.childrenOf('session-root0001').map((node) => node.id).sort(), ['session-seed00001', 'session-sub000001'])
+})
+
+test('a header parent always outranks the inferred seed parent', async () => {
+  const live = { 'session-sub000001': { id: 'session-sub000001', header: SEED_HEADERS[2], inheritedEventCount: 30 } }
+  const snapshots = { 'session-sub000001': { values: { sessionGit: { parent: 'session-nobody001', cut: 30, born: 150 } } } }
+  const lineage = await new LineageIndex(fakeHost({ headers: SEED_HEADERS, live, snapshots })).ensure()
+  assert.equal(lineage.get('session-sub000001').parent, 'session-root0001')
+  assert.equal(lineage.get('session-sub000001').inferred, false)
+})
+
+test('a cold seed fork is linked by reading its log once', async () => {
+  const logs = {
+    'session-seed00001': {
+      cut: 1,
+      events: [{ type: 'session-log-deepseek/delivery-accepted', seq: 0, time: 1, data: { sessionId: 'session-root0001', throughSeq: 0 } }]
+    }
+  }
+  const lineage = await new LineageIndex(fakeHost({ headers: SEED_HEADERS, logs })).ensure()
+  await lineage.hydrating
+  assert.equal(lineage.get('session-seed00001').parent, 'session-root0001')
+  assert.equal(lineage.get('session-seed00001').inferred, true)
+  assert.equal(lineage.treeOf('session-seed00001').root.id, 'session-root0001')
+})

@@ -207,6 +207,15 @@ window.__ModuleLoader__.load({
       const view = row?.projectionValues?.[KEY]
       return view !== null && typeof view === 'object' ? view : undefined
     }
+    /**
+     * 分叉来源：header 里写了 parentId 就用它（子 agent 和旧版 fork）；没写的是
+     * DSH 0.2.2 起的种子分支，父会话由 Host 投影从继承前缀里认出来，放在 view.parent。
+     */
+    const parentOf = (row) => {
+      if (row?.parentId !== undefined) return row.parentId
+      const parent = viewOf(row)?.parent
+      return typeof parent === 'string' && parent !== '' ? parent : undefined
+    }
     const titleOf = (row) => row?.displayTitle || row?.title || shortId(row?.id)
 
     function formatClock(ms) {
@@ -219,9 +228,10 @@ window.__ModuleLoader__.load({
     function childIndex(byId) {
       const children = new Map()
       for (const row of Object.values(byId)) {
-        if (row?.parentId === undefined || byId[row.parentId] === undefined) continue
-        const list = children.get(row.parentId)
-        if (list === undefined) children.set(row.parentId, [row])
+        const parentId = parentOf(row)
+        if (parentId === undefined || byId[parentId] === undefined) continue
+        const list = children.get(parentId)
+        if (list === undefined) children.set(parentId, [row])
         else list.push(row)
       }
       const born = (row) => viewOf(row)?.born ?? Number.MAX_SAFE_INTEGER
@@ -232,9 +242,11 @@ window.__ModuleLoader__.load({
     function rootOf(byId, id) {
       let row = byId[id]
       const seen = new Set()
-      while (row !== undefined && row.parentId !== undefined && byId[row.parentId] !== undefined && !seen.has(row.id)) {
+      for (;;) {
+        const parentId = parentOf(row)
+        if (row === undefined || parentId === undefined || byId[parentId] === undefined || seen.has(row.id)) break
         seen.add(row.id)
-        row = byId[row.parentId]
+        row = byId[parentId]
       }
       return row
     }
@@ -455,7 +467,7 @@ window.__ModuleLoader__.load({
       const cwd = currentId === undefined ? undefined : byId[currentId]?.cwd
       const trees = React.useMemo(() => {
         const children = childIndex(byId)
-        const roots = Object.values(byId).filter((row) => row !== undefined && (row.parentId === undefined || byId[row.parentId] === undefined))
+        const roots = Object.values(byId).filter((row) => row !== undefined && byId[parentOf(row)] === undefined)
         const result = []
         for (const root of roots) {
           if (!allWorkspaces && cwd !== undefined && root.cwd !== cwd) continue

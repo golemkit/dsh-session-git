@@ -13,6 +13,7 @@ Forking a session to explore is easy in Harness, but the main session can't see 
 - **Incremental merges**: merging the same branch again brings only what is new since the last merge. Add `--all` to start over from the fork point.
 - **Silent by default**: the digest is queued and reaches the agent with your next message, without interrupting the conversation. A strip above the composer says the merge is queued. Add `--wake`, or write a note after `--`, to have the agent act right away.
 - **Unmerged reminders**: when you come back to the main session and a branch has new work that isn't merged yet, the strip above the composer offers "Merge here" or "Ignore". It comes back once the branch completes another turn.
+- **Seed forks are recognized**: since Harness 0.2.2 a fork no longer writes `parentSession` into the session header; it copies the parent's log into an inherited prefix instead. The plugin finds the parent from events in that prefix that name the log's owner (DeepSeek log delivery receipts, background job registrations), so new forks still land in the tree and `/branches` still knows the parent. A header parent (subagents, older forks) always wins.
 - **The agent can use it too**: the runtime context tells the agent which branches exist. When you say "bring in what the branch found", it can call `session_branches` and then `session_branch_merge`. What the agent reads this way counts as a merge too.
 
 ## Screenshots
