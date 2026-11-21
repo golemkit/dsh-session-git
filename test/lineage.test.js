@@ -136,3 +136,55 @@ test('a cold seed fork is linked by reading its log once', async () => {
   assert.equal(lineage.get('session-seed00001').inferred, true)
   assert.equal(lineage.treeOf('session-seed00001').root.id, 'session-root0001')
 })
+
+// 客户端列表对冷会话只读投影缓存；父会话要能被客户端看见，补读日志时就得写回去。
+const SEED_LOG = {
+  'session-seed00001': {
+    cut: 1,
+    events: [{ type: 'session-log-deepseek/delivery-accepted', seq: 0, time: 1, data: { sessionId: 'session-root0001', throughSeq: 0 } }]
+  }
+}
+
+test('a cold seed fork writes its projection view back to the cache', async () => {
+  const written = []
+  const cache = {
+    cachedSnapshot: () => undefined,
+    coldSnapshot: (header, cut, events) => {
+      written.push([header.id, cut, events.length])
+    }
+  }
+  const lineage = await new LineageIndex(fakeHost({
+    headers: SEED_HEADERS,
+    logs: SEED_LOG,
+    services: { sessionProjectionCache: cache }
+  })).ensure()
+  await lineage.hydrating
+  assert.deepEqual(written, [['session-seed00001', 1, 1]])
+  assert.equal(lineage.get('session-seed00001').parent, 'session-root0001')
+})
+
+test('an already-current projection view is not written again', () => {
+  let writes = 0
+  const cache = {
+    cachedSnapshot: () => ({ values: { sessionGit: { parent: 'session-root0001', cut: 1, born: 200 } } }),
+    coldSnapshot: () => {
+      writes += 1
+    }
+  }
+  const lineage = new LineageIndex(fakeHost({ headers: SEED_HEADERS, services: { sessionProjectionCache: cache } }))
+  lineage.warmProjection({ session: SEED_HEADERS[1], inheritedEventCount: 1, events: [] })
+  assert.equal(writes, 0)
+})
+
+test('a session that inherited nothing is never written', () => {
+  let writes = 0
+  const cache = {
+    cachedSnapshot: () => undefined,
+    coldSnapshot: () => {
+      writes += 1
+    }
+  }
+  const lineage = new LineageIndex(fakeHost({ headers: SEED_HEADERS, services: { sessionProjectionCache: cache } }))
+  lineage.warmProjection({ session: SEED_HEADERS[0], inheritedEventCount: 0, events: [] })
+  assert.equal(writes, 0)
+})

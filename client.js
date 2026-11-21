@@ -372,6 +372,29 @@ window.__ModuleLoader__.load({
       }, [entries, refreshProjections])
     }
 
+    /**
+     * Host 会在后台把冷会话的投影写回缓存（种子分支的父会话就记在那里）。
+     * 列表是打开页面时拉的一次快照，写回之后不会自己更新；面板打开后隔几秒
+     * 再拉几次，新补上父会话的分支就能直接接进树里。拉列表是单飞且只读头部，很便宜。
+     */
+    function useRefreshLater(refreshSessions) {
+      const latest = React.useRef(refreshSessions)
+      latest.current = refreshSessions
+      React.useEffect(() => {
+        if (typeof latest.current !== 'function') return undefined
+        const timers = [1500, 5000, 15000, 40000].map((ms) => setTimeout(() => {
+          try {
+            latest.current()
+          } catch {
+            // 列表拉取失败就等下一次
+          }
+        }, ms))
+        return () => {
+          for (const timer of timers) clearTimeout(timer)
+        }
+      }, [])
+    }
+
     function Controls({ scope, setScope, wake, setWake, t, extra }) {
       const choice = (value) => h('button', { type: 'button', 'aria-pressed': scope === value, onClick: () => setScope(value) }, t(`scope.${value}`))
       return h('div', { className: 'sgit_controls' },
@@ -441,7 +464,8 @@ window.__ModuleLoader__.load({
 
     /** 右侧边栏标签页：当前会话所在的那棵树。 */
     function MapTab(props) {
-      const { useSessions, t, runCommand, openSession, refreshProjections } = props
+      const { useSessions, t, runCommand, openSession, refreshProjections, refreshSessions } = props
+      useRefreshLater(refreshSessions)
       const byId = useSessions((state) => state.byId)
       const currentId = props.sessionId ?? currentIdOf(byId)
       const tree = React.useMemo(() => familyOf(byId, currentId), [byId, currentId])
@@ -468,7 +492,8 @@ window.__ModuleLoader__.load({
 
     /** 左侧栏全局面板：工作区里所有分叉过的会话树，当前会话的树排在最前。 */
     function MapPanel(props) {
-      const { useSessions, t, runCommand, openSession, refreshProjections } = props
+      const { useSessions, t, runCommand, openSession, refreshProjections, refreshSessions } = props
+      useRefreshLater(refreshSessions)
       const byId = useSessions((state) => state.byId)
       const currentId = currentIdOf(byId)
       const [allWorkspaces, setAllWorkspaces] = React.useState(false)
@@ -705,7 +730,8 @@ window.__ModuleLoader__.load({
           if (typeof workspace?.openSession === 'function') workspace.openSession(id)
         }
         const refreshProjections = (id) => ctx.sessions.refreshProjections?.(id)
-        const face = () => ({ runCommand, openSession, refreshProjections })
+        const refreshSessions = () => ctx.sessions.refresh?.()
+        const face = () => ({ runCommand, openSession, refreshProjections, refreshSessions })
 
         // 右侧边栏标签页
         ctx.inject(['sidebarRightTabs'], function sessionGitTab(ctx) {
