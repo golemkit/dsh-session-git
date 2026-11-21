@@ -1,6 +1,6 @@
 {
   "name": "dsh-session-git",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Session Git for DeepSeek Harness: see how your forked sessions branch off, and merge a branch's work back into the main session without re-typing anything.",
   "icon": "./icon.svg",
   "type": "module",

@@ -81,6 +81,7 @@ Sidebar options:
 | `/merge` | With one branch, merges it. With several, merges the only one with new work, or lists them for you to pick. Inside a branch that has no branches of its own, merges it into its parent. Typing `/merge` alone in the composer opens a branch picker. |
 | `/merge #2` | Picks a branch by its number on the map. A title (partial match) or the first 4+ characters of a session id also work. |
 | `summary` / `full` / `last` | How detailed the digest is; `summary` is the default. |
+| Cap | When a digest exceeds `maxDigestChars` (24000 by default), `full` falls back to the most detailed version that fits and says so inside the digest; the card title carries `full` or `conclusion only` so the choice stays visible later. |
 | `turns:3` | Only the most recent 3 turns, in full detail. |
 | `--all` | Ignore earlier merges and start over from the fork point. |
 | `--wake` | Wake the agent right after merging. |

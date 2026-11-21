@@ -184,3 +184,49 @@ test('display paths are relative to the working directory or home', () => {
   assert.equal(displayPath('/etc/hosts', '/work', '/home/me'), '/etc/hosts')
   assert.equal(displayPath('C:\\work\\a.js', 'C:\\work', undefined), 'a.js')
 })
+
+// 三个选项卡在合并记录里要能区分开：摘要不挂标签，完整/只要结论挂上，卡片标题就能看出
+// 这次用的是哪一档。
+test('the summary line names the scope when it is not the default', () => {
+  const { log, cut } = branchLog()
+  const plain = buildDigest(base(log.events, cut)).summary
+  assert.ok(!plain.includes('· 完整') && !plain.includes('· 只要结论'), plain)
+  assert.match(buildDigest(base(log.events, cut, { scope: 'full' })).summary, /· 完整$/u)
+  assert.match(buildDigest(base(log.events, cut, { scope: 'last' })).summary, /· 只要结论$/u)
+})
+
+// 上限装不下「完整」时，它会退到「摘要」那一档；这时文本里必须写明，否则两个选项卡
+// 产出只差一个标签的同一份文本。
+/** 一个装不进上限的长分支：每一轮都带长回复。 */
+function longBranch(turns = 25) {
+  const log = logBuilder()
+  log.turnStart(1)
+  log.user('共享的第一轮')
+  log.assistant(1, '共享的回复')
+  log.turnEnd(1)
+  log.marker(true)
+  const cut = log.seq - 1
+  for (let turn = 2; turn <= turns; turn += 1) {
+    log.turnStart(turn)
+    log.user(`第 ${turn} 轮：${'需求描述'.repeat(40)}`)
+    log.assistant(turn, `第 ${turn} 轮的回复：${'细节说明'.repeat(200)}`)
+    log.turnEnd(turn)
+  }
+  return { log, cut }
+}
+
+test('a full digest that had to be compacted says so', () => {
+  const { log, cut } = branchLog()
+  const roomy = buildDigest(base(log.events, cut, { scope: 'full' }))
+  assert.equal(roomy.stats.compacted, false)
+  assert.ok(!roomy.text.includes('maxDigestChars'))
+
+  const long = longBranch()
+  const tight = buildDigest(base(long.log.events, long.cut, { scope: 'full', maxChars: 2000 }))
+  assert.equal(tight.stats.compacted, true)
+  assert.ok(tight.text.includes('maxDigestChars'), tight.text.slice(0, 400))
+  // 摘要档自己压到上限不算「完整被压回」，不挂这句
+  const summary = buildDigest(base(long.log.events, long.cut, { scope: 'summary', maxChars: 2000 }))
+  assert.equal(summary.stats.compacted, false)
+  assert.ok(!summary.text.includes('maxDigestChars'))
+})
