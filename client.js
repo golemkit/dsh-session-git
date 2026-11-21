@@ -216,6 +216,17 @@ window.__ModuleLoader__.load({
       const parent = viewOf(row)?.parent
       return typeof parent === 'string' && parent !== '' ? parent : undefined
     }
+    /**
+     * 这份视图够不够用来拼树：
+     * - 没有视图：冷会话还没读过，先要一次；
+     * - 有视图但 parent 字段整个缺失：是升级前写下的旧样子，父会话还没认出来，要重读一次；
+     * - 已经是新样子（parent 是 null 或字符串）：不用再读。
+     */
+    const needsView = (row) => {
+      const view = viewOf(row)
+      if (view === undefined) return true
+      return row?.parentId === undefined && view.cut > 0 && view.parent === undefined
+    }
     const titleOf = (row) => row?.displayTitle || row?.title || shortId(row?.id)
 
     function formatClock(ms) {
@@ -345,7 +356,7 @@ window.__ModuleLoader__.load({
       return { busy, notice, run, dismiss: () => setNotice(null) }
     }
 
-    /** 缺 sessionGit 视图的冷会话：请会话列表去读一次投影（每个会话只请求一次）。 */
+    /** 视图缺了或还是旧样子的会话：请会话列表去读一次投影（每个会话只请求一次）。 */
     const requested = new Set()
     function useFillViews(entries, refreshProjections) {
       React.useEffect(() => {
@@ -353,7 +364,7 @@ window.__ModuleLoader__.load({
         let budget = 12
         for (const entry of entries) {
           if (budget <= 0) break
-          if (viewOf(entry.row) !== undefined || requested.has(entry.row.id)) continue
+          if (entry.row === undefined || !needsView(entry.row) || requested.has(entry.row.id)) continue
           requested.add(entry.row.id)
           budget -= 1
           Promise.resolve(refreshProjections(entry.row.id)).catch(() => {})
@@ -481,6 +492,21 @@ window.__ModuleLoader__.load({
       }, [byId, cwd, allWorkspaces, currentId])
       const entries = React.useMemo(() => trees.flatMap((tree) => tree.entries), [trees])
       useFillViews(entries, refreshProjections)
+      // 种子分支的旧视图还没更新时，它暂时只能当根：进不了任何一棵树，也就不会被
+      // 渲染端的补读碰到。这里按「无父会话 + 有分叉点 + 视图还是旧样子」把它们筛出来，
+      // 让它们也有机会补读一次；新会话的视图本来就有 parent，不会命中。
+      const detached = React.useMemo(() => {
+        const list = []
+        for (const row of Object.values(byId)) {
+          if (row === undefined || row.parentId !== undefined) continue
+          if (!allWorkspaces && cwd !== undefined && row.cwd !== cwd) continue
+          if (byId[parentOf(row)] !== undefined) continue
+          if (!needsView(row)) continue
+          list.push({ row })
+        }
+        return list
+      }, [byId, cwd, allWorkspaces])
+      useFillViews(detached, refreshProjections)
       const toggle = h('label', { className: 'sgit_check' },
         h('input', { type: 'checkbox', checked: allWorkspaces, onChange: (event) => setAllWorkspaces(event.target.checked) }),
         t('scope.allWorkspaces'))
