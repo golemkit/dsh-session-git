@@ -373,24 +373,47 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Host 会在后台把冷会话的投影写回缓存（种子分支的父会话就记在那里）。
-     * 列表是打开页面时拉的一次快照，写回之后不会自己更新；面板打开后隔几秒
-     * 再拉几次，新补上父会话的分支就能直接接进树里。拉列表是单飞且只读头部，很便宜。
+     * Host 会把冷会话的投影写回缓存（种子分支的父会话就记在那里），但要读完所有
+     * 种子分支的日志才写得完——几十秒。列表是打开页面时拉的一次快照，写回之后不会
+     * 自己更新：这里盯着「已经接上父会话的行数」，还在涨就再拉一次列表，连续三次不涨
+     * 就停，最多七次。列表请求是单飞的，面板和右侧标签同时挂着也只拉一份。
      */
-    function useRefreshLater(refreshSessions) {
-      const latest = React.useRef(refreshSessions)
-      latest.current = refreshSessions
+    function useRefreshWhileWarming(refreshSessions, byId) {
+      const latest = React.useRef({ refreshSessions, byId })
+      latest.current = { refreshSessions, byId }
       React.useEffect(() => {
-        if (typeof latest.current !== 'function') return undefined
-        const timers = [1500, 5000, 15000, 40000].map((ms) => setTimeout(() => {
-          try {
-            latest.current()
-          } catch {
-            // 列表拉取失败就等下一次
+        if (typeof latest.current.refreshSessions !== 'function') return undefined
+        const DELAYS = [1500, 5000, 12000, 25000, 40000, 60000, 90000]
+        const counts = []
+        let stopped = false
+        let timer
+        const parented = () => {
+          const rows = latest.current.byId ?? {}
+          let count = 0
+          for (const row of Object.values(rows)) {
+            if (row !== undefined && parentOf(row) !== undefined) count += 1
           }
-        }, ms))
+          return count
+        }
+        const step = (index) => {
+          if (stopped) return
+          counts.push(parented())
+          const steady = counts.length >= 4
+            && counts.at(-1) === counts.at(-2)
+            && counts.at(-2) === counts.at(-3)
+          try {
+            latest.current.refreshSessions()
+          } catch {
+            // 拉列表失败就等下一次
+          }
+          const next = index + 1
+          if (next >= DELAYS.length || steady) return
+          timer = setTimeout(() => step(next), DELAYS[next] - DELAYS[index])
+        }
+        timer = setTimeout(() => step(0), DELAYS[0])
         return () => {
-          for (const timer of timers) clearTimeout(timer)
+          stopped = true
+          clearTimeout(timer)
         }
       }, [])
     }
@@ -465,8 +488,8 @@ window.__ModuleLoader__.load({
     /** 右侧边栏标签页：当前会话所在的那棵树。 */
     function MapTab(props) {
       const { useSessions, t, runCommand, openSession, refreshProjections, refreshSessions } = props
-      useRefreshLater(refreshSessions)
       const byId = useSessions((state) => state.byId)
+      useRefreshWhileWarming(refreshSessions, byId)
       const currentId = props.sessionId ?? currentIdOf(byId)
       const tree = React.useMemo(() => familyOf(byId, currentId), [byId, currentId])
       const [scope, setScope] = React.useState('summary')
@@ -493,8 +516,8 @@ window.__ModuleLoader__.load({
     /** 左侧栏全局面板：工作区里所有分叉过的会话树，当前会话的树排在最前。 */
     function MapPanel(props) {
       const { useSessions, t, runCommand, openSession, refreshProjections, refreshSessions } = props
-      useRefreshLater(refreshSessions)
       const byId = useSessions((state) => state.byId)
+      useRefreshWhileWarming(refreshSessions, byId)
       const currentId = currentIdOf(byId)
       const [allWorkspaces, setAllWorkspaces] = React.useState(false)
       const [scope, setScope] = React.useState('summary')

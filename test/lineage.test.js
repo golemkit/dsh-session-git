@@ -188,3 +188,23 @@ test('a session that inherited nothing is never written', () => {
   lineage.warmProjection({ session: SEED_HEADERS[0], inheritedEventCount: 0, events: [] })
   assert.equal(writes, 0)
 })
+
+test('a failed hydration read is retried on the next refresh', async () => {
+  const host = fakeHost({ headers: SEED_HEADERS, logs: SEED_LOG })
+  const readSession = host.sessionQuery.readSession
+  let failures = 1
+  host.sessionQuery.readSession = async (id) => {
+    if (failures > 0) {
+      failures -= 1
+      throw new Error('transient read failure')
+    }
+    return readSession(id)
+  }
+  const lineage = new LineageIndex(host)
+  await lineage.ensure()
+  await lineage.hydrating
+  assert.equal(lineage.get('session-seed00001').parent, undefined)
+  await lineage.refresh()
+  await lineage.hydrating
+  assert.equal(lineage.get('session-seed00001').parent, 'session-root0001')
+})
