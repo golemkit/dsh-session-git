@@ -500,8 +500,9 @@ window.__ModuleLoader__.load({
         for (const row of Object.values(byId)) {
           if (row === undefined || row.parentId !== undefined) continue
           if (!allWorkspaces && cwd !== undefined && row.cwd !== cwd) continue
+          const view = viewOf(row)
+          if (view === undefined || view.cut <= 0 || view.parent !== undefined) continue
           if (byId[parentOf(row)] !== undefined) continue
-          if (!needsView(row)) continue
           list.push({ row })
         }
         return list
