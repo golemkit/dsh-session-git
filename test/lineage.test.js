@@ -208,3 +208,53 @@ test('a failed hydration read is retried on the next refresh', async () => {
   await lineage.hydrating
   assert.equal(lineage.get('session-seed00001').parent, 'session-root0001')
 })
+
+// 认不出父会话是结论，不是缺数据：v2 视图里 parent 为 null 表示「读过继承前缀，里面没有」。
+test('a seed the cache already ruled parentless is not read again', async () => {
+  let reads = 0
+  const host = fakeHost({
+    headers: SEED_HEADERS,
+    logs: SEED_LOG,
+    services: {
+      sessionProjectionCache: {
+        cachedSnapshot: (meta) => (meta.id === 'session-seed00001'
+          ? { values: { sessionGit: { parent: null, cut: 1, born: 200 } } }
+          : undefined)
+      }
+    }
+  })
+  const readSession = host.sessionQuery.readSession
+  host.sessionQuery.readSession = async (id) => {
+    reads += 1
+    return readSession(id)
+  }
+  const lineage = await new LineageIndex(host).ensure()
+  await lineage.hydrating
+  assert.equal(reads, 0)
+  assert.equal(lineage.get('session-seed00001').parent, undefined)
+})
+
+test('a view without a parent field is still unresolved, so the log is read', async () => {
+  let reads = 0
+  const host = fakeHost({
+    headers: SEED_HEADERS,
+    logs: SEED_LOG,
+    services: {
+      sessionProjectionCache: {
+        cachedSnapshot: (meta) => (meta.id === 'session-seed00001'
+          ? { values: { sessionGit: { cut: 1, born: 200 } } }
+          : undefined),
+        coldSnapshot: () => {}
+      }
+    }
+  })
+  const readSession = host.sessionQuery.readSession
+  host.sessionQuery.readSession = async (id) => {
+    reads += 1
+    return readSession(id)
+  }
+  const lineage = await new LineageIndex(host).ensure()
+  await lineage.hydrating
+  assert.equal(reads, 1)
+  assert.equal(lineage.get('session-seed00001').parent, 'session-root0001')
+})

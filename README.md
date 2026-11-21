@@ -8,7 +8,7 @@ Forking a session to explore is easy in Harness, but the main session can't see 
 
 ## Features
 
-- **Branch map**: the "Session Git" tab in the right sidebar shows the tree around the current session: where each branch forked, how many turns it has of its own, and how far it has been merged. The "Session Git" panel in the left sidebar lists every forked tree in the workspace.
+- **Branch map**: the "Session Git" tab in the right sidebar shows the tree around the current session: where each branch forked, how many turns it has of its own, and how far it has been merged. The "Session Git" panel in the left sidebar lists every forked tree, with a three-way range (this tree / this workspace / all); the choice is remembered, and the number of trees outside the range is shown above the list so one click reveals them.
 - **One-click merge**: in the main session, click "Merge here" on a branch; inside a branch, click "Merge into parent". Or type `/merge`.
 - **Incremental merges**: merging the same branch again brings only what is new since the last merge. Add `--all` to start over from the fork point.
 - **Silent by default**: the digest is queued and reaches the agent with your next message, without interrupting the conversation. A strip above the composer says the merge is queued. Add `--wake`, or write a note after `--`, to have the agent act right away.
