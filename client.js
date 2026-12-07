@@ -49,7 +49,7 @@ window.__ModuleLoader__.load({
       'meta.forked': '第 {turn} 轮后分出 · 自有 {count} 轮',
       'meta.unknown': '读取中…',
       'meta.updated': '{time}',
-      'subagents': '另有 {count} 个子 agent 会话没有显示',
+      'subagents': '另有 {count} 个子会话没有显示',
       'empty.noSession': '先打开一个会话。',
       'empty.alone': '这个会话还没有分支。用会话菜单里的「分叉会话」或某条回复下的「在新对话中分支」开一个分支，探索完回到这里合并。',
       'empty.all': '这个工作区还没有分叉过的会话。',
@@ -109,7 +109,7 @@ window.__ModuleLoader__.load({
       'meta.forked': 'forked after turn {turn} · {count} own turns',
       'meta.unknown': 'loading…',
       'meta.updated': '{time}',
-      'subagents': '{count} subagent sessions are not shown',
+      'subagents': '{count} child sessions are not shown',
       'empty.noSession': 'Open a session first.',
       'empty.alone': 'This session has no branches yet. Use “Fork session” in the session menu or “Branch into a new conversation” under a reply, explore there, then come back here to merge.',
       'empty.all': 'No session in this workspace has been forked yet.',
@@ -222,7 +222,18 @@ window.__ModuleLoader__.load({
     // ------------------------------------------------------------------
 
     const shortId = (id) => String(id ?? '').replace(/^session-/u, '').slice(0, 8)
-    const isSubagent = (row) => row?.origin === 'subagent'
+    /**
+     * 非用户分支（子 agent / side 会话等）不显示在树里。origin 是闭集：
+     * DSH 0.2.3-alpha.4 起从 'subagent' 加宽出 'side'，只认 'subagent' 会让新成员
+     * 落进「用户分支」的默认分支。规则与 Host 的 lib/lineage.js 一致：origin 存在
+     * 且非空且不是 'user' → 非用户分支；客户端行不带 delegationDepth，origin
+     * 缺失时维持现状（当用户分支）。
+     */
+    const isSubagent = (row) => {
+      const origin = row?.origin
+      if (typeof origin === 'string' && origin !== '') return origin !== 'user'
+      return false
+    }
     const viewOf = (row) => {
       const view = row?.projectionValues?.[KEY]
       return view !== null && typeof view === 'object' ? view : undefined

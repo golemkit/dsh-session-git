@@ -258,3 +258,38 @@ test('a view without a parent field is still unresolved, so the log is read', as
   assert.equal(reads, 1)
   assert.equal(lineage.get('session-seed00001').parent, 'session-root0001')
 })
+
+// origin 是闭集，DSH 0.2.3-alpha.4 起从 'subagent' 加宽出 'side'。只认 'subagent'
+// 会让新成员（以及未来任何未知成员）落进「普通可合并分支」的默认分支。
+// 规则：origin 存在且非空且不是 'user' → 非用户分支；origin 缺失 → 维持
+// delegationDepth 的旧判断（普通用户 fork）。
+const ORIGIN_HEADERS = [
+  header('session-root0001', { createdAt: 100 }),
+  header('session-side00001', { createdAt: 200, parentSession: 'session-root0001', isSeeded: true, origin: 'side' }),
+  header('session-unkn00001', { createdAt: 300, parentSession: 'session-root0001', isSeeded: true, origin: 'future-kind' }),
+  header('session-miss00001', { createdAt: 400, parentSession: 'session-root0001', isSeeded: true }),
+  header('session-user00001', { createdAt: 500, parentSession: 'session-root0001', isSeeded: true, origin: 'user' }),
+  header('session-depth0001', { createdAt: 600, parentSession: 'session-root0001', isSeeded: true, delegationDepth: 1 })
+]
+
+test('an unknown origin is not shown as a user branch', async () => {
+  const lineage = await new LineageIndex(fakeHost({ headers: ORIGIN_HEADERS })).ensure()
+  // 加宽出来的 'side' 与任何未知成员：非用户分支（隐藏、不可合并）。
+  assert.equal(lineage.get('session-side00001').subagent, true)
+  assert.equal(lineage.get('session-unkn00001').subagent, true)
+  // 兜底不得改变现行判定：origin 缺失 + delegationDepth>0 仍是子 agent。
+  assert.equal(lineage.get('session-depth0001').subagent, true)
+  // origin 缺失、origin='user' 仍是普通用户分支。
+  assert.equal(lineage.get('session-miss00001').subagent, false)
+  assert.equal(lineage.get('session-user00001').subagent, false)
+
+  const tree = lineage.treeOf('session-root0001')
+  assert.equal(tree.hidden, 3)
+  const visible = tree.entries.map((entry) => entry.node.id)
+  assert.equal(visible.includes('session-side00001'), false)
+  assert.equal(visible.includes('session-unkn00001'), false)
+  assert.equal(visible.includes('session-user00001'), true)
+  assert.equal(visible.includes('session-miss00001'), true)
+  assert.equal(lineage.isBranch('session-side00001'), false)
+  assert.equal(lineage.isBranch('session-user00001'), true)
+})

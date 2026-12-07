@@ -42,12 +42,35 @@ export function normalizeConfig(raw) {
   return config
 }
 
-export function apply(ctx, rawConfig) {
+/**
+ * 注册 sessionGit 投影，并拿回注册句柄。
+ *
+ * register() 同步返回的不是句柄，是可调用 thenable（调用它是释放）：typeof 是
+ * function，但 .dispose / .stateOf / .readerFor 都是 undefined；await 之后才是
+ * 带这三个方法的 handle。句柄的 stateOf(session) 是同步读面，也是 registry 级
+ * 已弃用读面 ctx.sessionProjections.stateOf(session, key) 的替代。
+ *
+ * 注册失败必须在这里显式播报：丢掉返回值时它只有 owner fiber 仍处于
+ * loading/active 才进 logger.error，同步 try/catch 也抓不到。失败后降级为
+ * handle: undefined，合并记录读面据此显式返回空记录（见 lib/merge.js 的
+ * mergesOf）——插件其余部分继续可用，但「上次合并到哪」会退回按分叉点重算。
+ */
+async function registerProjections(ctx) {
+  const registration = ctx.sessionProjections.register(projectionDefinition)
+  try {
+    return { handle: await registration }
+  } catch (error) {
+    ctx.logger?.error?.(`session-git: sessionGit projection registration failed; merge history will not be tracked: ${String(error)}`)
+    return { handle: undefined }
+  }
+}
+
+export async function apply(ctx, rawConfig) {
   const config = normalizeConfig(rawConfig)
-  ctx.sessionProjections.register(projectionDefinition)
+  const projections = await registerProjections(ctx)
 
   const lineage = new LineageIndex(ctx)
-  const env = { ctx, lineage, config }
+  const env = { ctx, lineage, config, projections }
   ctx.effect(() => () => lineage.stop(), 'session-git: lineage hydration')
   ctx.on('session/created', (session) => {
     lineage.add(session.header)
