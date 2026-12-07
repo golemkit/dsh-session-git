@@ -36,7 +36,12 @@ DeepSeek Harness 插件：把 fork 出去的会话画成一棵分支树，并把
 
 ## 安装
 
-需要 DeepSeek Harness 0.2.1-rc.5 或更新的版本。
+需要 DeepSeek Harness 0.2.1-rc.5 或更新的版本，但**暂不支持 0.2.3 及之后**（预发布版也算）。
+
+区间有硬上界，因为 Harness 把 `engines.dsh` 当加载门用：运行版本不满足时，整层插件在启动阶段被跳过，而不是加载一部分。上界写成「最后一个 drill 通过的 minor 的下一档 `-0`」（`>=0.2.1-rc.5 <0.2.3-0`），只有 `node scripts/drill.js` 在新版本上跑通之后才往上挪。写法必须正好是这样：
+
+- 只写 `<0.2.3`（不带 `-0`）挡不住 `0.2.3-alpha.4`：Harness 求值区间时把预发布版本算在内。写成 `<0.2.3-0` 才能堵上：`-0` 是 0.2.3 编号最小的预发布标签，所有 `0.2.3-alpha`、`-beta`、`-rc` 都排在它上面，被上界拒掉。
+- 把上界钉在下一个大版本（`<0.3.0-0`）挡错了轴：到目前为止的破坏性变更全部发生在 minor 线内，所以区间钉在最后一个验证过的 minor，而不是下一个大版本。
 
 在 DeepSeek Harness 里打开「插件 → 添加插件 → 安装第三方插件」，填 GitHub 仓库地址：
 
@@ -53,6 +58,21 @@ dsh plugin --profile web add github:golemkit/dsh-session-git
 ```
 
 安装后按提示重启 Harness。
+
+## 升级 Harness
+
+加载门没有错误弹窗。运行中的 Harness 版本落在 `engines.dsh` 之外时，插件被整层跳过，表现是面板**整块消失**（不是少几组树），对话内容也不会有任何变化。如果是在升级 Harness 之后出现的：
+
+1. 看启动 Harness 的终端里有没有 `dsh: skipping profile bundle "dsh-session-git": ...` 这样一行。那是加载门，不是插件坏了。
+2. 装一个支持新版本的插件发布，或者把 Harness 退回到区间内的版本。
+3. 想硬跑这个版本（风险自负），按精确运行时版本授权：
+
+   ```bash
+   dsh plugin --profile web allow-version dsh-session-git@0.1.5 --dsh-version <精确的 DSH 版本> --accept-risk
+   ```
+
+   豁免记在 profile 的 `compatibility.json` 里，按「插件版本 + 精确 Harness 版本」键控，所以 Harness 每升一版都要重新授权。`dsh plugin --profile web version-exemptions` 列出已有授权，`dsh plugin --profile web revoke-version <插件@版本> --dsh-version <精确的 DSH 版本>` 撤销。
+4. 改完要重启 Harness。只刷新页面不够：客户端 bundle 是启动时固定的。
 
 ## 用法
 
@@ -117,7 +137,7 @@ dsh plugin --profile web add github:golemkit/dsh-session-git
 
 - 排队中的合并和排队消息一样：如果你在 agent 读到它之前点了「停止」，或者重启了 Harness，Harness 会把它取消。这时输入框上方会重新提示「有 N 轮还没合并进来」，再点一次合并即可，不会丢内容。
 - 静默合并的消息不会显示在对话流里（Harness 不展示普通的上下文注入），可以在输入框上方的提示条和分支地图上看到状态。
-- 子 agent 会话不出现在地图里，它们下面的分支会挂到最近的可见会话上。
+- 非用户分支的会话（子 agent，以及新版 Harness 里的 side 会话）不出现在地图里，它们下面的分支会挂到最近的可见会话上。
 - 合并读取的是本机的会话记录，插件不联网，也不会把会话内容发到别处。
 
 ## 开发
@@ -130,7 +150,24 @@ npm test
 npm run check
 ```
 
+```bash
+npm run drill
+```
+
 `npm test` 运行单元测试；`npm run check` 是发布前自检，检查文件清单、导出、语法、依赖、样式令牌、多语言元数据和图标。插件不依赖任何 npm 包：Host 半边只用 Node 内置模块，Client 半边由 Harness 的模块加载器提供 React。
+
+`npm run drill`（等价于 `node scripts/drill.js`）是升级 drill：对**已安装的** Harness 跑只读的行为级断言，几秒内告诉你插件依赖的宿主契约在升级后还成不成立。升级 Harness 之后、发插件版本之前先跑它。它不会启动 Harness；细节看 `--help`。
+
+| 用法 | 检查什么 | 耗时 |
+| --- | --- | --- |
+| `node scripts/drill.js` / `--fast`（默认） | 加载门（`--dump-config`：stderr 没有 `skipping profile bundle` 行，且组装树里有插件 layer 头）、`dsh --version` 与安装 manifest 的版本对照，以及会话契约：投影缓存读面、`register()` thenable 与 await 后的句柄、fork 的 end-seed 标记与 `cut`、存活 Session 的 `snapshot()` | 约 0.2–0.5 s（预算 1 s） |
+| `--full` | `--fast` 再加诊断面：`--dump-config-schema` 里没有 `Selected profile bundle "…" could not be loaded` 错误 | 约 1.6–2 s（预算 3 s） |
+| `--json` | 机器可读输出：逐条 verdict、耗时、退出码；配 `--corpus` 时输出语料 JSON | — |
+| `--corpus` | 只报不断言：有多少种子分叉、认出多少、数字怎么来的；每次现算，不硬编码 | 约 0.3 s |
+
+退出码：`0` 全 PASS；`1` 有 FAIL；`2` 有 SKIP 或没有可跑的断言——**SKIP 不算通过**。加载门断言需要真实、可写的 Harness profile（每次 `--dump-config` 都会幂等重写 `<profile>/cordis.yml`）。没有已安装的 Harness，或者空 `DSH_HOME` 被 Harness 初始化成没选这个插件的 template profile 时，相关断言记 SKIP + 原因，不会记 PASS。`DSH_HOME`、`DSH_PROFILE`、`DSH_BIN`、`DSH_INSTALL_ROOT` 可以覆盖发现逻辑。
+
+**`--fast` 全绿不等于「所有宿主契约都验过了」**：它覆盖六条确定契约里可脚本化的部分；第七条「启动后没有新的 deprecation 警告」需要完整 `dsh web` boot + 30 秒观测窗，drill 每次运行都会打印一条 `MANUAL`，绝不自动记 PASS。场景面（面板渲染、子 agent / side 语义、合并体感）刻意留给人判断。
 
 ## 许可
 
