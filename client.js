@@ -30,7 +30,7 @@ window.__ModuleLoader__.load({
       'title': '会话 Git',
       'guide.description': '分支地图：看 fork 出去的分支，把成果合并回来',
       'tab.hint': '当前会话所在的分支树。合并会把分支分叉后的工作整理成摘要，随你的下一条消息交给 agent。',
-      'panel.hint': '工作区里所有分叉过的会话。点标题打开，点「合并到当前」把分支的工作带进当前会话。',
+      'panel.hint': '所有分叉过的会话树，范围可切换。点标题打开，点「合并到当前」把分支的工作带进当前会话。',
       'scope.label': '合并',
       'scope.summary': '摘要',
       'scope.full': '完整',
@@ -49,11 +49,19 @@ window.__ModuleLoader__.load({
       'meta.forked': '第 {turn} 轮后分出 · 自有 {count} 轮',
       'meta.unknown': '读取中…',
       'meta.updated': '{time}',
-      'subagents': '另有 {count} 个子 agent 会话没有显示',
+      'subagents': '另有 {count} 个子会话没有显示',
       'empty.noSession': '先打开一个会话。',
       'empty.alone': '这个会话还没有分支。用会话菜单里的「分叉会话」或某条回复下的「在新对话中分支」开一个分支，探索完回到这里合并。',
       'empty.all': '这个工作区还没有分叉过的会话。',
-      'scope.allWorkspaces': '显示所有工作区',
+      'empty.tree': '当前会话还没有分支树。',
+      'empty.everywhere': '还没有分叉过的会话。',
+      'space.label': '范围',
+      'space.tree': '当前分支树',
+      'space.workspace': '当前工作区',
+      'space.all': '全部',
+      'space.hidden': '另有 {count} 棵树在范围外',
+      'space.show': '显示',
+      'space.refresh': '刷新列表',
       'busy': '合并中…',
       'error.noCommand': '当前会话里没有 /merge 命令，会话 Git 的 Host 半边可能没有加载。',
       'error.failed': '执行失败：{reason}',
@@ -82,7 +90,7 @@ window.__ModuleLoader__.load({
       'title': 'Session Git',
       'guide.description': 'Branch map: see what you forked off and merge the results back',
       'tab.hint': 'The branch tree around this session. Merging turns a branch\'s work since the fork into a digest that reaches the agent with your next message.',
-      'panel.hint': 'Every session tree in this workspace with forks. Click a title to open it; use “Merge here” to bring a branch\'s work into the current session.',
+      'panel.hint': 'Every forked session tree, in the range you pick. Click a title to open it; use “Merge here” to bring a branch\'s work into the current session.',
       'scope.label': 'Merge',
       'scope.summary': 'Summary',
       'scope.full': 'Full',
@@ -101,11 +109,19 @@ window.__ModuleLoader__.load({
       'meta.forked': 'forked after turn {turn} · {count} own turns',
       'meta.unknown': 'loading…',
       'meta.updated': '{time}',
-      'subagents': '{count} subagent sessions are not shown',
+      'subagents': '{count} child sessions are not shown',
       'empty.noSession': 'Open a session first.',
       'empty.alone': 'This session has no branches yet. Use “Fork session” in the session menu or “Branch into a new conversation” under a reply, explore there, then come back here to merge.',
       'empty.all': 'No session in this workspace has been forked yet.',
-      'scope.allWorkspaces': 'Show all workspaces',
+      'empty.tree': 'This session has no branch tree yet.',
+      'empty.everywhere': 'Nothing has been forked yet.',
+      'space.label': 'Range',
+      'space.tree': 'This tree',
+      'space.workspace': 'This workspace',
+      'space.all': 'All',
+      'space.hidden': '{count} more tree(s) outside this range',
+      'space.show': 'Show',
+      'space.refresh': 'Refresh',
       'busy': 'Merging…',
       'error.noCommand': 'This session has no /merge command; the Session Git Host half may not be loaded.',
       'error.failed': 'Failed: {reason}',
@@ -142,6 +158,10 @@ window.__ModuleLoader__.load({
 .sgit_seg button+button{border-left:1px solid var(--dsw-alias-border-l1)}
 .sgit_seg button[aria-pressed="true"]{background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary)}
 .sgit_check{display:inline-flex;align-items:center;gap:4px;cursor:pointer}
+.sgit_space{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;margin-left:auto}
+.sgit_link{border:0;padding:0;background:transparent;color:var(--dsw-alias-brand-primary);font:inherit;font-size:12px;line-height:18px;cursor:pointer}
+.sgit_link:hover{text-decoration:underline}
+.sgit_more{display:flex;align-items:center;gap:8px;margin:0 0 10px;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
 .sgit_tree{display:flex;flex-direction:column;gap:2px;margin:0 0 14px}
 .sgit_treehead{margin:0 0 4px;color:var(--dsw-alias-label-tertiary);font-size:11px}
 .sgit_row{display:flex;align-items:flex-start;gap:6px;border-radius:6px;padding:4px 6px}
@@ -202,10 +222,41 @@ window.__ModuleLoader__.load({
     // ------------------------------------------------------------------
 
     const shortId = (id) => String(id ?? '').replace(/^session-/u, '').slice(0, 8)
-    const isSubagent = (row) => row?.origin === 'subagent'
+    /**
+     * 非用户分支（子 agent / side 会话等）不显示在树里。origin 是闭集：
+     * DSH 0.2.3-alpha.4 起从 'subagent' 加宽出 'side'，只认 'subagent' 会让新成员
+     * 落进「用户分支」的默认分支。规则与 Host 的 lib/lineage.js 一致：origin 存在
+     * 且非空且不是 'user' → 非用户分支；客户端行不带 delegationDepth，origin
+     * 缺失时维持现状（当用户分支）。
+     */
+    const isSubagent = (row) => {
+      const origin = row?.origin
+      if (typeof origin === 'string' && origin !== '') return origin !== 'user'
+      return false
+    }
     const viewOf = (row) => {
       const view = row?.projectionValues?.[KEY]
       return view !== null && typeof view === 'object' ? view : undefined
+    }
+    /**
+     * 分叉来源：header 里写了 parentId 就用它（子 agent 和旧版 fork）；没写的是
+     * DSH 0.2.2 起的种子分支，父会话由 Host 投影从继承前缀里认出来，放在 view.parent。
+     */
+    const parentOf = (row) => {
+      if (row?.parentId !== undefined) return row.parentId
+      const parent = viewOf(row)?.parent
+      return typeof parent === 'string' && parent !== '' ? parent : undefined
+    }
+    /**
+     * 这份视图够不够用来拼树：
+     * - 没有视图：冷会话还没读过，先要一次；
+     * - 有视图但 parent 字段整个缺失：是升级前写下的旧样子，父会话还没认出来，要重读一次；
+     * - 已经是新样子（parent 是 null 或字符串）：不用再读。
+     */
+    const needsView = (row) => {
+      const view = viewOf(row)
+      if (view === undefined) return true
+      return row?.parentId === undefined && view.cut > 0 && view.parent === undefined
     }
     const titleOf = (row) => row?.displayTitle || row?.title || shortId(row?.id)
 
@@ -219,9 +270,10 @@ window.__ModuleLoader__.load({
     function childIndex(byId) {
       const children = new Map()
       for (const row of Object.values(byId)) {
-        if (row?.parentId === undefined || byId[row.parentId] === undefined) continue
-        const list = children.get(row.parentId)
-        if (list === undefined) children.set(row.parentId, [row])
+        const parentId = parentOf(row)
+        if (parentId === undefined || byId[parentId] === undefined) continue
+        const list = children.get(parentId)
+        if (list === undefined) children.set(parentId, [row])
         else list.push(row)
       }
       const born = (row) => viewOf(row)?.born ?? Number.MAX_SAFE_INTEGER
@@ -232,9 +284,11 @@ window.__ModuleLoader__.load({
     function rootOf(byId, id) {
       let row = byId[id]
       const seen = new Set()
-      while (row !== undefined && row.parentId !== undefined && byId[row.parentId] !== undefined && !seen.has(row.id)) {
+      for (;;) {
+        const parentId = parentOf(row)
+        if (row === undefined || parentId === undefined || byId[parentId] === undefined || seen.has(row.id)) break
         seen.add(row.id)
-        row = byId[row.parentId]
+        row = byId[parentId]
       }
       return row
     }
@@ -333,20 +387,78 @@ window.__ModuleLoader__.load({
       return { busy, notice, run, dismiss: () => setNotice(null) }
     }
 
-    /** 缺 sessionGit 视图的冷会话：请会话列表去读一次投影（每个会话只请求一次）。 */
-    const requested = new Set()
+    /**
+     * 视图缺了或还是旧样子的会话：请会话列表去读一次投影。
+     *
+     * 每个会话最多请求两次：失败时把这次名额还回去，下一次列表刷新还能再试一次。
+     * 不能失败一次就整页不再尝试——落单的种子分支只有这一条补救路径。
+     */
+    const requested = new Map()
     function useFillViews(entries, refreshProjections) {
       React.useEffect(() => {
         if (typeof refreshProjections !== 'function') return
         let budget = 12
         for (const entry of entries) {
           if (budget <= 0) break
-          if (viewOf(entry.row) !== undefined || requested.has(entry.row.id)) continue
-          requested.add(entry.row.id)
+          const row = entry.row
+          if (row === undefined || !needsView(row)) continue
+          const tried = requested.get(row.id) ?? 0
+          if (tried >= 2) continue
+          requested.set(row.id, tried + 1)
           budget -= 1
-          Promise.resolve(refreshProjections(entry.row.id)).catch(() => {})
+          Promise.resolve(refreshProjections(row.id)).catch(() => {
+            requested.set(row.id, Math.max(0, (requested.get(row.id) ?? 1) - 1))
+          })
         }
       }, [entries, refreshProjections])
+    }
+
+    /**
+     * Host 会把冷会话的投影写回缓存（种子分支的父会话就记在那里），但要读完所有
+     * 种子分支的日志才写得完——几十秒。列表是打开页面时拉的一次快照，写回之后不会
+     * 自己更新：这里盯着「行数和已经接上父会话的行数」这个签名，还在变就再拉一次列表，
+     * 连续三次不变就停，最多七次。签名把行数也算进去，是因为刚 fork 出来的会话会先以
+     * 单节点出现，等它的视图到了才算长齐。列表请求是单飞的，面板和右侧标签同时挂着也只拉一份。
+     */
+    function useRefreshWhileWarming(refreshSessions, byId) {
+      const latest = React.useRef({ refreshSessions, byId })
+      latest.current = { refreshSessions, byId }
+      React.useEffect(() => {
+        if (typeof latest.current.refreshSessions !== 'function') return undefined
+        const DELAYS = [1500, 5000, 12000, 25000, 40000, 60000, 90000]
+        const counts = []
+        let stopped = false
+        let timer
+        const parented = () => {
+          const rows = latest.current.byId ?? {}
+          let count = 0
+          for (const row of Object.values(rows)) {
+            if (row !== undefined && parentOf(row) !== undefined) count += 1
+          }
+          // 行数也算进签名：新冒出来的会话（刚 fork 出来的分支）同样说明补读还没定。
+          return `${Object.keys(rows).length}:${count}`
+        }
+        const step = (index) => {
+          if (stopped) return
+          counts.push(parented())
+          const steady = counts.length >= 4
+            && counts.at(-1) === counts.at(-2)
+            && counts.at(-2) === counts.at(-3)
+          try {
+            latest.current.refreshSessions()
+          } catch {
+            // 拉列表失败就等下一次
+          }
+          const next = index + 1
+          if (next >= DELAYS.length || steady) return
+          timer = setTimeout(() => step(next), DELAYS[next] - DELAYS[index])
+        }
+        timer = setTimeout(() => step(0), DELAYS[0])
+        return () => {
+          stopped = true
+          clearTimeout(timer)
+        }
+      }, [])
     }
 
     function Controls({ scope, setScope, wake, setWake, t, extra }) {
@@ -418,8 +530,9 @@ window.__ModuleLoader__.load({
 
     /** 右侧边栏标签页：当前会话所在的那棵树。 */
     function MapTab(props) {
-      const { useSessions, t, runCommand, openSession, refreshProjections } = props
+      const { useSessions, t, runCommand, openSession, refreshProjections, refreshSessions } = props
       const byId = useSessions((state) => state.byId)
+      useRefreshWhileWarming(refreshSessions, byId)
       const currentId = props.sessionId ?? currentIdOf(byId)
       const tree = React.useMemo(() => familyOf(byId, currentId), [byId, currentId])
       const [scope, setScope] = React.useState('summary')
@@ -443,22 +556,44 @@ window.__ModuleLoader__.load({
               })))
     }
 
-    /** 左侧栏全局面板：工作区里所有分叉过的会话树，当前会话的树排在最前。 */
+    /**
+     * 面板的「范围」：血缘本来就是全局的（Host 列出全部会话，父会话也是从全 corpus 认出来的），
+     * 面板只是挑一个看得见的窗口。默认停在当前工作区，但把范围外还有多少棵树明确写出来，
+     * 免得「没显示」被读成「没修好」；选择存在 localStorage，重开面板不会退回默认。
+     */
+    const SPACE_KEY = 'dsh-session-git:space'
+    const SPACES = ['tree', 'workspace', 'all']
+    function readSpace() {
+      try {
+        const value = window.localStorage.getItem(SPACE_KEY)
+        return SPACES.includes(value) ? value : 'workspace'
+      } catch {
+        return 'workspace'
+      }
+    }
+
+    /** 左侧栏全局面板：所有分叉过的会话树，按范围筛选，当前会话的树排在最前。 */
     function MapPanel(props) {
-      const { useSessions, t, runCommand, openSession, refreshProjections } = props
+      const { useSessions, t, runCommand, openSession, refreshProjections, refreshSessions } = props
       const byId = useSessions((state) => state.byId)
+      useRefreshWhileWarming(refreshSessions, byId)
       const currentId = currentIdOf(byId)
-      const [allWorkspaces, setAllWorkspaces] = React.useState(false)
+      const [space, setSpace] = React.useState(readSpace)
       const [scope, setScope] = React.useState('summary')
       const [wake, setWake] = React.useState(false)
       const runner = useMergeRunner(runCommand, t)
       const cwd = currentId === undefined ? undefined : byId[currentId]?.cwd
-      const trees = React.useMemo(() => {
+      React.useEffect(() => {
+        try {
+          window.localStorage.setItem(SPACE_KEY, space)
+        } catch {}
+      }, [space])
+      // 先把所有树算出来，再按范围挑要显示的：隐藏了多少棵得能算，就不能在算树时过滤。
+      const allTrees = React.useMemo(() => {
         const children = childIndex(byId)
-        const roots = Object.values(byId).filter((row) => row !== undefined && (row.parentId === undefined || byId[row.parentId] === undefined))
+        const roots = Object.values(byId).filter((row) => row !== undefined && byId[parentOf(row)] === undefined)
         const result = []
         for (const root of roots) {
-          if (!allWorkspaces && cwd !== undefined && root.cwd !== cwd) continue
           const tree = treeFrom(byId, children, root)
           if (tree.entries.length <= 1) continue
           tree.latest = Math.max(...tree.entries.map((entry) => entry.row.updatedAt ?? 0))
@@ -466,19 +601,55 @@ window.__ModuleLoader__.load({
           result.push(tree)
         }
         return result.sort((a, b) => Number(b.hasCurrent) - Number(a.hasCurrent) || b.latest - a.latest)
-      }, [byId, cwd, allWorkspaces, currentId])
+      }, [byId, currentId])
+      const trees = React.useMemo(() => {
+        if (space === 'all' || currentId === undefined) return allTrees
+        if (space === 'tree') return allTrees.filter((tree) => tree.hasCurrent)
+        return cwd === undefined ? allTrees : allTrees.filter((tree) => tree.root.cwd === cwd)
+      }, [allTrees, space, cwd, currentId])
+      const hidden = allTrees.length - trees.length
       const entries = React.useMemo(() => trees.flatMap((tree) => tree.entries), [trees])
       useFillViews(entries, refreshProjections)
-      const toggle = h('label', { className: 'sgit_check' },
-        h('input', { type: 'checkbox', checked: allWorkspaces, onChange: (event) => setAllWorkspaces(event.target.checked) }),
-        t('scope.allWorkspaces'))
+      // 种子分支的旧视图还没更新时，它暂时只能当根：进不了任何一棵树，也就不会被
+      // 渲染端的补读碰到。这里按「无父会话 + 有分叉点 + 视图还是旧样子」把它们筛出来，
+      // 让它们也有机会补读一次；新会话的视图本来就有 parent，不会命中。
+      const detached = React.useMemo(() => {
+        const list = []
+        for (const row of Object.values(byId)) {
+          if (row === undefined || row.parentId !== undefined) continue
+          if (space !== 'all' && cwd !== undefined && row.cwd !== cwd) continue
+          const view = viewOf(row)
+          if (view === undefined || view.cut <= 0 || view.parent !== undefined) continue
+          if (byId[parentOf(row)] !== undefined) continue
+          list.push({ row })
+        }
+        return list
+      }, [byId, cwd, space])
+      useFillViews(detached, refreshProjections)
+      const spaceChooser = h('span', { className: 'sgit_space' },
+        h('span', null, t('space.label')),
+        h('span', { className: 'sgit_seg', role: 'group' },
+          SPACES.map((value) => h('button', {
+            key: value,
+            type: 'button',
+            'aria-pressed': space === value,
+            onClick: () => setSpace(value)
+          }, t(`space.${value}`)))),
+        h('button', { type: 'button', className: 'sgit_link', onClick: () => refreshSessions?.() }, t('space.refresh')))
+      const more = hidden <= 0
+        ? null
+        : h('div', { className: 'sgit_more' },
+          h('span', null, t('space.hidden', { count: hidden })),
+          h('button', { type: 'button', className: 'sgit_link', onClick: () => setSpace('all') }, t('space.show')))
+      const emptyKey = space === 'tree' ? 'empty.tree' : space === 'all' ? 'empty.everywhere' : 'empty.all'
       return h('div', { className: 'sgit', 'data-session-git': 'panel' },
         h('div', { className: 'sgit_head' }, h(SessionGitIcon, { size: 18 }), h('span', { className: 'sgit_title' }, t('title'))),
         h('p', { className: 'sgit_hint' }, t('panel.hint')),
-        h(Controls, { scope, setScope, wake, setWake, t, extra: toggle }),
+        h(Controls, { scope, setScope, wake, setWake, t, extra: spaceChooser }),
         h(Notice, { notice: runner.notice, dismiss: runner.dismiss, t }),
+        more,
         trees.length === 0
-          ? h('div', { className: 'sgit_empty' }, t('empty.all'))
+          ? h('div', { className: 'sgit_empty' }, t(emptyKey))
           : trees.map((tree) => h(Tree, {
             key: tree.root.id, tree, byId, currentId, inFamily: tree.hasCurrent, busy: runner.busy, t,
             heading: t('tree.count', { count: tree.entries.length }),
@@ -666,7 +837,8 @@ window.__ModuleLoader__.load({
           if (typeof workspace?.openSession === 'function') workspace.openSession(id)
         }
         const refreshProjections = (id) => ctx.sessions.refreshProjections?.(id)
-        const face = () => ({ runCommand, openSession, refreshProjections })
+        const refreshSessions = () => ctx.sessions.refresh?.()
+        const face = () => ({ runCommand, openSession, refreshProjections, refreshSessions })
 
         // 右侧边栏标签页
         ctx.inject(['sidebarRightTabs'], function sessionGitTab(ctx) {

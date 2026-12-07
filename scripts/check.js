@@ -106,7 +106,53 @@ else {
 
 // 发布信息：市场靠 repository 把 npm 包和仓库关联起来
 if (pkg.repository === undefined) fail('package.json has no "repository"')
-if (typeof pkg.engines?.dsh !== 'string' || pkg.engines.dsh.trim() === '') fail('engines.dsh should state the DSH versions the plugin supports')
+
+// DSH 加载门（engines.dsh 的上界）：没上界等于没有门，写法错了门也不会响。
+//
+//   - 没有上界：未来所有 runtime 都被放行；
+//   - 上界不写 `-0`：DSH 用 includePrerelease:true 求值，`<0.2.3` 仍放行 0.2.3-alpha.4；
+//   - 上界钉到别的 minor 线（`<0.3.0-0`）：0.2.3-alpha.4 照样放行——破坏轴在 minor 线上，
+//     上界必须钉在「最后一个 drill 通过的 minor」的下一档；
+//   - 上界不高于下界：区间为空，插件会把自己锁在门外。
+//
+// 这里只做形状检查（无 semver 依赖），真正求值在 DSH 的 evaluatePluginCompatibility。
+function checkDshRange(range) {
+  if (typeof range !== 'string' || range.trim() === '') {
+    fail('engines.dsh should state the DSH versions the plugin supports')
+    return
+  }
+  const words = range.trim().split(/\s+/u)
+  if (words.includes('||')) {
+    fail(`engines.dsh "${range}" must be a single range; alternatives (||) hide part of the supported window from this check`)
+    return
+  }
+  const uppers = words.filter((word) => word.startsWith('<'))
+  if (uppers.length === 0) {
+    fail(`engines.dsh "${range}" has no upper bound; the DSH gate would admit every future runtime`)
+    return
+  }
+  if (uppers.length > 1) {
+    fail(`engines.dsh "${range}" has ${uppers.length} upper bounds; write exactly one as <major.minor.patch-0`)
+    return
+  }
+  const upper = /^<(\d+)\.(\d+)\.(\d+)-0$/u.exec(uppers[0])
+  if (upper === null) {
+    fail(`engines.dsh "${range}": the upper bound must be written as <major.minor.patch-0 (e.g. <0.2.3-0); "${uppers[0]}" still admits prereleases of the next version`)
+    return
+  }
+  const lowerWord = words.find((word) => word.startsWith('>='))
+  const lower = lowerWord === undefined ? null : /^>=(\d+)\.(\d+)\.(\d+)/u.exec(lowerWord)
+  if (lower !== null && (lower[1] !== upper[1] || lower[2] !== upper[2])) {
+    // 维护含义：门只钉一条「已验证过的 minor 线」，下界与上界必须同线。要换线（0.2 → 0.3）
+    // 就得同时改写两个界；只改上界会把旧下界留出一个洞（0.2.3-alpha.4 这类预发布照样放行）。
+    fail(`engines.dsh "${range}": the upper bound ${upper[1]}.${upper[2]}.${upper[3]}-0 is not on the lower bound's ${lower[1]}.${lower[2]} line. The gate pins one verified minor line, so move the supported minor by rewriting BOTH bounds together; as written, ${upper[1]}.${upper[2]}.0 prereleases are still admitted`)
+    return
+  }
+  if (lower !== null && Number(upper[3]) <= Number(lower[3])) {
+    fail(`engines.dsh "${range}": the upper bound ${upper[1]}.${upper[2]}.${upper[3]}-0 does not admit anything above the lower bound ${lower[1]}.${lower[2]}.${lower[3]}`)
+  }
+}
+checkDshRange(pkg.engines?.dsh)
 
 // 截图（只给市场和 GitHub 用，不进 npm 包）：1-8 张仓库内的位图
 const IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.webp']

@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { parseMergeInput, runBranches, runMerge } from '../lib/commands.js'
 import { createT } from '../lib/i18n.js'
 import { LineageIndex } from '../lib/lineage.js'
-import { deliver, mergeMessage, prepareMerge } from '../lib/merge.js'
+import { deliver, mergeMessage, mergesOf, prepareMerge } from '../lib/merge.js'
 import { applyEvent, foldEvents } from '../lib/projection.js'
 import { SOURCE_KIND } from '../lib/util.js'
 import { fakeHost, header, logBuilder } from './fixtures.js'
@@ -92,9 +92,26 @@ function world() {
     }
   })
   ctx.sessionProjections.snapshot = (session) => ({ values: { title: titles[session.id] } })
-  ctx.sessionProjections.stateOf = (session) => session.state
-  const env = { ctx, lineage: new LineageIndex(ctx), config: { maxDigestChars: 24000, locale: 'zh', tools: true } }
-  return { env, calls, rootAgent, branchAgent, branchCut, branch }
+  // 两个读面都记账：旧代码走 registry 级（已弃用）stateOf，正确实现走注册 handle。
+  const projectionReads = { registryLevel: 0, handle: 0 }
+  ctx.sessionProjections.stateOf = (session) => {
+    projectionReads.registryLevel += 1
+    return session.state
+  }
+  const env = {
+    ctx,
+    lineage: new LineageIndex(ctx),
+    config: { maxDigestChars: 24000, locale: 'zh', tools: true },
+    projections: {
+      handle: {
+        stateOf: (session) => {
+          projectionReads.handle += 1
+          return session.state
+        }
+      }
+    }
+  }
+  return { env, calls, rootAgent, branchAgent, branchCut, branch, projectionReads }
 }
 
 const invoke = (agent, rawInput) => ({ agent, rawInput, signal: new AbortController().signal, commandId: 'cmd-1' })
@@ -229,4 +246,34 @@ test('/merge with a note and nothing new says the note was not sent', async () =
   assert.match(result.text, /没有新内容/u)
   assert.match(result.text, /附言没有发出/u)
   assert.deepEqual(calls.map(([kind]) => kind), ['inject'])
+})
+
+// P3：合并记录的读面必须走注册返回的 handle，不能再读 registry 级（已弃用）stateOf。
+test('mergesOf reads the registration handle, never the deprecated registry read face', () => {
+  const { env, rootAgent, projectionReads } = world()
+  rootAgent.session.state = {
+    merges: { [BRANCH]: { through: 42, turn: 3, at: 1, n: 1 } },
+    pending: {}
+  }
+  assert.deepEqual(mergesOf(env, rootAgent.session), {
+    [BRANCH]: { through: 42, turn: 3, at: 1, n: 1, pending: false }
+  })
+  assert.equal(projectionReads.handle, 1)
+  assert.equal(projectionReads.registryLevel, 0)
+})
+
+test('/merge reads merge records through the registration handle, not the registry read face', async () => {
+  const { env, rootAgent, projectionReads } = world()
+  const result = await runMerge(env, invoke(rootAgent, '#1'))
+  assert.equal(result.kind, 'success', result.text)
+  assert.equal(projectionReads.registryLevel, 0, 'the deprecated registry-level read face must not be reached')
+  assert.ok(projectionReads.handle > 0, 'the registration handle should be read')
+})
+
+test('mergesOf without a projection handle is an explicit empty result', () => {
+  const { env, rootAgent } = world()
+  assert.deepEqual(mergesOf({ ...env, projections: undefined }, rootAgent.session), {})
+  assert.deepEqual(mergesOf({ ...env, projections: { handle: undefined } }, rootAgent.session), {})
+  assert.deepEqual(mergesOf({ ...env, projections: { handle: { stateOf: () => { throw new Error('released registration') } } } }, rootAgent.session), {})
+  assert.deepEqual(mergesOf(env, undefined), {})
 })

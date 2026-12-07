@@ -110,3 +110,36 @@ test('the state schema accepts folded states and rejects broken ones', () => {
   assert.throws(() => stateSchema.parse({ ...state, inbox: { 'next-step': [1] } }))
   assert.throws(() => viewSchema.parse(null))
 })
+
+test('a seeded session remembers the parent from its inherited prefix', () => {
+  const log = logBuilder()
+  log.push('session-log-deepseek/delivery-accepted', { sessionId: 'session-parent0001', throughSeq: 0 })
+  log.turnStart(1)
+  log.turnEnd(1)
+  log.marker(true)
+  const cut = log.seq - 1
+  log.push('session-log-deepseek/delivery-accepted', { sessionId: 'session-self000001', throughSeq: cut })
+  const state = foldEvents(log.events, cut, { id: 'session-self000001' })
+  assert.equal(state.seedFrom, 'session-parent0001')
+  assert.equal(viewOf(state).parent, 'session-parent0001')
+  assert.equal(viewSchema.parse(viewOf(state)), viewOf(state))
+})
+
+test('a job owner is the fallback seed parent, and roots stay parentless', () => {
+  const log = logBuilder()
+  log.push('job/registered', { jobId: 'bash-1', owner: 'session-parent0001', kind: 'bash' })
+  log.marker(true)
+  const cut = log.seq - 1
+  log.push('job/settled', { jobId: 'bash-1', owner: 'session-self000001', kind: 'bash' })
+  assert.equal(viewOf(foldEvents(log.events, cut, { id: 'session-self000001' })).parent, 'session-parent0001')
+  assert.equal(viewOf(foldEvents(log.events, 0, { id: 'session-self000001' })).parent, null)
+})
+
+test('a delivery receipt outranks a job owner as the seed parent', () => {
+  const log = logBuilder()
+  log.push('job/registered', { jobId: 'bash-1', owner: 'session-other00001', kind: 'bash' })
+  log.push('session-log-deepseek/delivery-accepted', { sessionId: 'session-parent0001', throughSeq: 0 })
+  log.marker(true)
+  const cut = log.seq - 1
+  assert.equal(viewOf(foldEvents(log.events, cut, { id: 'session-self000001' })).parent, 'session-parent0001')
+})
